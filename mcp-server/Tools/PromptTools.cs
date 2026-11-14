@@ -95,6 +95,20 @@ public class PromptTools
         return await RunPipelineAsync(store => _promptService.EditAsync(store, name, content, username!, isAdmin, attachments));
     }
 
+    [McpServerTool(Name = "rollback"), Description(
+        "Rolls a prompt back to its previous version (or a specific earlier one) by resubmitting " +
+        "that version's content as a new version through the pipeline. History is preserved. " +
+        "Only the prompt's owner or an admin may roll it back.")]
+    public async Task<string> Rollback(
+        [Description("Name of the existing prompt")] string name,
+        [Description("Specific earlier version to restore; defaults to the version before the live one")] int? version = null,
+        [Description("Session token")] string? sessionToken = null)
+    {
+        var (authError, username, isAdmin) = await RequireAuthAsync(sessionToken, requireAdmin: false);
+        if (authError != null) return authError;
+        return await RunPipelineAsync(store => _promptService.RollbackAsync(store, name, username!, isAdmin, version));
+    }
+
     [McpServerTool(Name = "renamePrompt"), Description(
         "Renames a prompt — its display name and id, not its owner or content/history. Only " +
         "the prompt's owner or an admin may rename it; fails if another prompt already has the " +

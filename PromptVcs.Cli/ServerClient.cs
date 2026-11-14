@@ -52,6 +52,9 @@ public class ServerClient
     public async Task<PipelineResultDto> EditAsync(string name, string content) =>
         await CallAsync<PipelineResultDto>("edit", new Dictionary<string, object?> { ["name"] = name, ["content"] = content });
 
+    public async Task<PipelineResultDto> RollbackAsync(string name, int? version) =>
+        await CallAsync<PipelineResultDto>("rollback", new Dictionary<string, object?> { ["name"] = name, ["version"] = version });
+
     public async Task<List<PromptListItemDto>> ListAsync() =>
         await CallAsync<List<PromptListItemDto>>("list", new Dictionary<string, object?>());
 

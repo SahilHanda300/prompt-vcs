@@ -134,6 +134,9 @@ public class ServerClient
             ["sessionToken"] = sessionToken,
         });
 
+    public Task<PipelineResultDto> RollbackAsync(string name, int? version, string sessionToken) =>
+        CallAsync<PipelineResultDto>("rollback", new Dictionary<string, object?> { ["name"] = name, ["version"] = version, ["sessionToken"] = sessionToken });
+
     // Nested plain dictionaries, not typed DTOs — guarantees the exact
     // "fileName"/"contentType"/"base64Data" keys the server's tool
     // expects regardless of whatever JSON naming policy the MCP client

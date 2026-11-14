@@ -82,6 +82,17 @@
                     </button>
                 </form>
 
+                @if (record.History.Count > 1)
+                {
+                    <form method="post" asp-page-handler="Rollback" class="mt-4 pt-4 border-t border-brown-200 dark:border-brown-700"
+                          onsubmit="return confirm('Restore the previous version as a new version and re-run the pipeline?');">
+                        <button type="submit"
+                                class="px-5 py-2 rounded-lg bg-brown-200 hover:bg-brown-300 dark:bg-brown-700 dark:hover:bg-brown-600 text-brown-800 dark:text-brown-100 font-semibold text-sm transition active:scale-[0.97]">
+                            &larr; Roll back to previous version
+                        </button>
+                    </form>
+                }
+
                 @{ var currentAttachments = record.History.FirstOrDefault(h => h.Version == Model.Version)?.Attachments; }
                 @if (currentAttachments is { Count: > 0 })
                 {

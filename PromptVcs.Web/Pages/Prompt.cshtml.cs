@@ -109,6 +109,25 @@ public class PromptModel : PageModel
         }
     }
 
+    public async Task<IActionResult> OnPostRollbackAsync()
+    {
+        var token = User.GetSessionToken();
+        if (token == null) return RedirectToPage("/Login");
+
+        try
+        {
+            var result = await _client.RollbackAsync(Name, null, token);
+            FlashSuccessMessage = $"Rolled back — restored the previous version as v{result.Version}.";
+            return RedirectToPage("/Prompt", new { name = Name });
+        }
+        catch (InvalidOperationException ex)
+        {
+            ErrorMessage = ex.Message;
+            await LoadAsync(token);
+            return Page();
+        }
+    }
+
     public async Task<IActionResult> OnPostToggleFavoriteAsync()
     {
         var token = User.GetSessionToken();

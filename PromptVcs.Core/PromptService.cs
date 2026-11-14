@@ -39,6 +39,39 @@ public class PromptService : IPromptService
         return _pipeline.SubmitAsync(record, content, attachments);
     }
 
+    /// Restores an earlier version's prompt text (and attachments) by
+    /// resubmitting it as a NEW version through the normal pipeline, so
+    /// history stays append-only and the restored text is re-checked and
+    /// the site regenerated. With no explicit target, goes back to the
+    /// version immediately before the one currently live (prod, else latest).
+    public Task<PipelineResult> RollbackAsync(Store store, string name, string callerUsername, bool callerIsAdmin, int? toVersion = null)
+    {
+        var record = GetOwnedOrThrow(store, name, callerUsername, callerIsAdmin);
+        var current = record.Environments.Prod ?? record.History.LastOrDefault()?.Version;
+        if (current == null)
+        {
+            throw new InvalidOperationException($"Prompt \"{name}\" has no versions to roll back.");
+        }
+
+        PromptVersion? target;
+        if (toVersion.HasValue)
+        {
+            target = record.History.FirstOrDefault(h => h.Version == toVersion.Value)
+                ?? throw new InvalidOperationException($"Version {toVersion} not found for prompt \"{name}\".");
+            if (target.Version == current)
+            {
+                throw new InvalidOperationException($"Version {toVersion} is already the live version.");
+            }
+        }
+        else
+        {
+            target = record.History.Where(h => h.Version < current).OrderByDescending(h => h.Version).FirstOrDefault()
+                ?? throw new InvalidOperationException($"Prompt \"{name}\" has no version before v{current} to roll back to.");
+        }
+
+        return _pipeline.SubmitAsync(record, target.Content, target.Attachments);
+    }
+
     /// Flips IsFavorite and returns the new value. Same owner-or-admin
     /// authorization as Edit/Delete/Rename.
     public bool ToggleFavorite(Store store, string name, string callerUsername, bool callerIsAdmin)

@@ -24,6 +24,7 @@ var commandUsage = new Dictionary<string, string>
     ["rename"] = "rename <newUsername> <currentPassword>",
     ["create"] = "create <name> [--content <text> | --file <path>]",
     ["edit"] = "edit <name> [--content <text> | --file <path>]",
+    ["rollback"] = "rollback <name> [--version <n>]",
     ["delete"] = "delete <name>",
     ["renameprompt"] = "renameprompt <name> <newName>",
     ["favorite"] = "favorite <name>",
@@ -102,6 +103,9 @@ async Task<int> RunCommandAsync(string[] cmdArgs)
                 break;
             case "edit":
                 await RunEditAsync(RequireArg(cmdArgs, 1, "name"), ReadContent(cmdArgs, isInteractive));
+                break;
+            case "rollback":
+                PrintPipelineResult(await client.RollbackAsync(RequireArg(cmdArgs, 1, "name"), ParseIntOption(cmdArgs, "--version", "-v")));
                 break;
             case "delete":
                 await RunDeleteAsync(RequireArg(cmdArgs, 1, "name"));
@@ -707,6 +711,7 @@ static void PrintUsage()
     PrintCommand("rename <newUsername> <currentPassword>", "Changes your username");
     PrintCommand("create <name> [--content <text> | --file <path>]", "Creates a new app from a prompt");
     PrintCommand("edit <name> [--content <text> | --file <path>]", "Updates an existing app with a new prompt");
+    PrintCommand("rollback <name> [--version <n>]", "Restores the previous (or a given) version as a new version");
     PrintCommand("delete <name>", "Deletes a prompt (owner or admin only)");
     PrintCommand("renameprompt <name> <newName>", "Renames a prompt (owner or admin only)");
     PrintCommand("favorite <name>", "Toggles a prompt's favorite star (owner or admin only)");

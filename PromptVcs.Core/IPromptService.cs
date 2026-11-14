@@ -23,6 +23,10 @@ public interface IPromptService
 {
     Task<PipelineResult> CreateAsync(Store store, string name, string content, string owner, List<Attachment>? attachments = null);
     Task<PipelineResult> EditAsync(Store store, string name, string content, string callerUsername, bool callerIsAdmin, List<Attachment>? attachments = null);
+
+    /// Rolls back to the previous version (or an explicit earlier one) by
+    /// resubmitting its content as a new version through the pipeline.
+    Task<PipelineResult> RollbackAsync(Store store, string name, string callerUsername, bool callerIsAdmin, int? toVersion = null);
     void Delete(Store store, string name, string callerUsername, bool callerIsAdmin);
 
     /// Flips a prompt's favorite flag and returns the new value. Only the
