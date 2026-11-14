@@ -84,13 +84,50 @@
 
                 @if (record.History.Count > 1)
                 {
-                    <form method="post" asp-page-handler="Rollback" class="mt-4 pt-4 border-t border-brown-200 dark:border-brown-700"
-                          onsubmit="return confirm('Restore the previous version as a new version and re-run the pipeline?');">
-                        <button type="submit"
-                                class="px-5 py-2 rounded-lg bg-brown-200 hover:bg-brown-300 dark:bg-brown-700 dark:hover:bg-brown-600 text-brown-800 dark:text-brown-100 font-semibold text-sm transition active:scale-[0.97]">
-                            &larr; Roll back to previous version
-                        </button>
-                    </form>
+                    var liveVersion = record.Environments.Prod ?? record.History.Last().Version;
+                    var rollbackTarget = record.History.Where(h => h.Version < liveVersion).Select(h => (int?)h.Version).DefaultIfEmpty(null).Max();
+                    if (rollbackTarget != null)
+                    {
+                        <div class="mt-4 pt-4 border-t border-brown-200 dark:border-brown-700">
+                            <button type="button" id="rollback-open"
+                                    class="px-5 py-2 rounded-lg bg-brown-200 hover:bg-brown-300 dark:bg-brown-700 dark:hover:bg-brown-600 text-brown-800 dark:text-brown-100 font-semibold text-sm transition active:scale-[0.97]">
+                                &larr; Roll back to previous version
+                            </button>
+                        </div>
+
+                        <dialog id="rollback-modal" aria-labelledby="rollback-title"
+                                class="m-auto w-[calc(100%-3rem)] max-w-md p-0 rounded-xl border border-brown-200 dark:border-brown-700 bg-white dark:bg-brown-800 text-brown-800 dark:text-brown-100 shadow-xl backdrop:bg-black/50">
+                            <form method="post" asp-page-handler="Rollback" class="p-6">
+                                <h3 id="rollback-title" class="text-lg font-semibold mb-2">Roll back to v@(rollbackTarget)?</h3>
+                                <p class="text-sm text-brown-500 dark:text-brown-400 mb-1">
+                                    This restores the text of v@(rollbackTarget) as a <strong>new version</strong> and runs the full pipeline again (QA, then site regeneration).
+                                </p>
+                                <p class="text-sm text-brown-500 dark:text-brown-400 mb-6">
+                                    Version history is kept &mdash; nothing is deleted. Current live version: v@(liveVersion).
+                                </p>
+                                <div class="flex justify-end gap-3">
+                                    <button type="button" id="rollback-cancel"
+                                            class="px-4 py-2 rounded-lg bg-brown-200 hover:bg-brown-300 dark:bg-brown-700 dark:hover:bg-brown-600 text-brown-800 dark:text-brown-100 text-sm font-semibold transition">
+                                        Cancel
+                                    </button>
+                                    <button type="submit"
+                                            class="px-4 py-2 rounded-lg bg-brown-500 hover:bg-brown-600 text-white text-sm font-semibold transition active:scale-[0.97]">
+                                        Roll back
+                                    </button>
+                                </div>
+                            </form>
+                        </dialog>
+
+                        <script>
+                            (function () {
+                                var modal = document.getElementById('rollback-modal');
+                                document.getElementById('rollback-open').addEventListener('click', function () { modal.showModal(); });
+                                document.getElementById('rollback-cancel').addEventListener('click', function () { modal.close(); });
+                                // Click on the backdrop (the dialog element itself, outside the form) closes it.
+                                modal.addEventListener('click', function (e) { if (e.target === modal) modal.close(); });
+                            })();
+                        </script>
+                    }
                 }
 
                 @{ var currentAttachments = record.History.FirstOrDefault(h => h.Version == Model.Version)?.Attachments; }
