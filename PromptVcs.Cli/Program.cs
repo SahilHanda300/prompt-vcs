@@ -22,16 +22,16 @@ var commandUsage = new Dictionary<string, string>
     ["logout"] = "logout",
     ["passwd"] = "passwd <currentPassword> <newPassword>",
     ["rename"] = "rename <newUsername> <currentPassword>",
-    ["create"] = "create <name> [--content <text> | --file <path>]",
-    ["edit"] = "edit <name> [--content <text> | --file <path>]",
-    ["rollback"] = "rollback <name> [--version <n>]",
+    ["create"] = "create <name> [prompt text | --file <path>]",
+    ["edit"] = "edit <name> [prompt text | --file <path>]",
+    ["rollback"] = "rollback <name> [version]",
     ["delete"] = "delete <name>",
     ["renameprompt"] = "renameprompt <name> <newName>",
     ["favorite"] = "favorite <name>",
     ["list"] = "list",
-    ["show"] = "show <name> [--version <n>]",
-    ["diff"] = "diff <name> <v1> <v2>",
-    ["download"] = "download <name> [--output <path>]",
+    ["show"] = "show <name> [version]",
+    ["diff"] = "diff <name> [v1] [v2]",
+    ["download"] = "download <name> [path]",
     ["reset"] = "reset",
     ["whoami"] = "whoami",
     ["users"] = "users",
@@ -40,6 +40,23 @@ var commandUsage = new Dictionary<string, string>
     ["deleteuser"] = "deleteuser <username>",
 };
 var isInteractive = false;
+
+// Short aliases so everyday commands stay quick to type.
+var aliases = new Dictionary<string, string>
+{
+    ["new"] = "create", ["add"] = "create",
+    ["ls"] = "list", ["l"] = "list",
+    ["rm"] = "delete", ["del"] = "delete",
+    ["rb"] = "rollback", ["undo"] = "rollback",
+    ["fav"] = "favorite", ["star"] = "favorite",
+    ["mv"] = "renameprompt",
+    ["dl"] = "download", ["get"] = "download",
+    ["who"] = "whoami",
+    ["cat"] = "show", ["view"] = "show",
+    ["e"] = "edit",
+    ["?"] = "help",
+    ["clear"] = "cls",
+};
 
 if (args.Length == 0)
 {
@@ -54,7 +71,8 @@ async Task<int> RunInteractiveAsync()
     PrintWelcome();
     while (true)
     {
-        Console.Write("prompt-vcs> ");
+        WriteColor("prompt-vcs", ConsoleColor.Cyan);
+        WriteColor(" ❯ ", ConsoleColor.Yellow);
         var line = Console.ReadLine();
         if (line == null) return 0; // EOF (e.g. redirected/closed input)
 
@@ -68,21 +86,39 @@ async Task<int> RunInteractiveAsync()
 
 void PrintWelcome()
 {
-    WriteLineColor("PromptVCS Terminal Version 1.0", ConsoleColor.Cyan);
-    Console.Write("Type ");
+    WriteLineColor("╭──────────────────────────────────────╮", ConsoleColor.Cyan);
+    WriteLineColor("│  PromptVCS · version control for     │", ConsoleColor.Cyan);
+    WriteLineColor("│  prompts: dev → qa → prod pipeline   │", ConsoleColor.Cyan);
+    WriteLineColor("╰──────────────────────────────────────╯", ConsoleColor.Cyan);
+    var who = SessionCache.Load();
+    if (who != null)
+    {
+        Console.Write("Signed in as ");
+        WriteColor(who.Username + (who.IsAdmin ? " (admin)" : ""), ConsoleColor.Green);
+        Console.WriteLine();
+    }
+    Console.Write("Try ");
+    WriteColor("ls", ConsoleColor.Yellow);
+    Console.Write(", ");
+    WriteColor("new <name> <prompt>", ConsoleColor.Yellow);
+    Console.Write(", ");
     WriteColor("help", ConsoleColor.Yellow);
-    Console.Write(" to see all commands, or ");
+    Console.Write(", or ");
     WriteColor("exit", ConsoleColor.Yellow);
-    Console.WriteLine(" to quit.");
+    Console.WriteLine(".");
+    Console.WriteLine();
 }
 
 async Task<int> RunCommandAsync(string[] cmdArgs)
 {
-    var command = cmdArgs[0];
+    var command = aliases.TryGetValue(cmdArgs[0], out var aliased) ? aliased : cmdArgs[0];
     try
     {
         switch (command)
         {
+            case "cls":
+                Console.Write("\x1b[2J\x1b[H");
+                break;
             case "register":
                 await RunRegisterAsync(RequireArg(cmdArgs, 1, "username"), RequireArg(cmdArgs, 2, "password"));
                 break;
@@ -105,7 +141,7 @@ async Task<int> RunCommandAsync(string[] cmdArgs)
                 await RunEditAsync(RequireArg(cmdArgs, 1, "name"), ReadContent(cmdArgs, isInteractive));
                 break;
             case "rollback":
-                PrintPipelineResult(await client.RollbackAsync(RequireArg(cmdArgs, 1, "name"), ParseIntOption(cmdArgs, "--version", "-v")));
+                await RunRollbackAsync(RequireArg(cmdArgs, 1, "name"), ParseVersionArg(cmdArgs, 2, "--version", "-v"));
                 break;
             case "delete":
                 await RunDeleteAsync(RequireArg(cmdArgs, 1, "name"));
@@ -120,13 +156,13 @@ async Task<int> RunCommandAsync(string[] cmdArgs)
                 await RunListAsync();
                 break;
             case "show":
-                await RunShowAsync(RequireArg(cmdArgs, 1, "name"), ParseIntOption(cmdArgs, "--version", "-v"));
+                await RunShowAsync(RequireArg(cmdArgs, 1, "name"), ParseVersionArg(cmdArgs, 2, "--version", "-v"));
                 break;
             case "diff":
-                await RunDiffAsync(RequireArg(cmdArgs, 1, "name"), RequireArg(cmdArgs, 2, "v1"), RequireArg(cmdArgs, 3, "v2"));
+                await RunDiffAsync(RequireArg(cmdArgs, 1, "name"), cmdArgs.Length > 2 ? ParseVersionToken(cmdArgs[2]) : null, cmdArgs.Length > 3 ? ParseVersionToken(cmdArgs[3]) : null);
                 break;
             case "download":
-                await RunDownloadAsync(RequireArg(cmdArgs, 1, "name"), GetOption(cmdArgs, "--output", "-o"));
+                await RunDownloadAsync(RequireArg(cmdArgs, 1, "name"), GetOption(cmdArgs, "--output", "-o") ?? (cmdArgs.Length > 2 && !cmdArgs[2].StartsWith('-') ? cmdArgs[2] : null));
                 break;
             case "reset":
                 await RunResetAsync();
@@ -152,14 +188,18 @@ async Task<int> RunCommandAsync(string[] cmdArgs)
                 PrintUsage();
                 break;
             default:
-                WriteLineColor($"Unknown command: {command}", ConsoleColor.Red);
-                var suggestion = SuggestCommand(command, commandUsage.Keys);
+                WriteLineColor($"✗ Unknown command: {command}", ConsoleColor.Red);
+                var suggestion = SuggestCommand(command, commandUsage.Keys.Concat(aliases.Keys));
                 if (suggestion != null)
                 {
                     Console.Write("Did you mean ");
                     WriteColor(suggestion, ConsoleColor.Yellow);
                     Console.WriteLine("?");
-                    WriteLineColor($"  Usage: prompt-vcs {commandUsage[suggestion]}", ConsoleColor.Yellow);
+                    var suggestedKey = aliases.TryGetValue(suggestion, out var target) ? target : suggestion;
+                    if (commandUsage.TryGetValue(suggestedKey, out var suggestedUsage))
+                    {
+                        WriteLineColor($"  Usage: {suggestedUsage}", ConsoleColor.Yellow);
+                    }
                 }
                 else
                 {
@@ -173,16 +213,16 @@ async Task<int> RunCommandAsync(string[] cmdArgs)
         // Only argument-shape problems (missing name, no content, etc.) get
         // the usage hint — it would be misleading noise on domain errors
         // like "prompt already exists", which already say what to do instead.
-        WriteLineColor($"Error: {ex.Message}", ConsoleColor.Red);
+        WriteLineColor($"✗ {ex.Message}", ConsoleColor.Red);
         if (commandUsage.TryGetValue(command, out var usage))
         {
-            WriteLineColor($"  Usage: prompt-vcs {usage}", ConsoleColor.Yellow);
+            WriteLineColor($"  Usage: {usage}", ConsoleColor.Yellow);
         }
         return 1;
     }
     catch (Exception ex)
     {
-        WriteLineColor($"Error: {ex.Message}", ConsoleColor.Red);
+        WriteLineColor($"✗ {ex.Message}", ConsoleColor.Red);
         return 1;
     }
 
@@ -323,14 +363,53 @@ async Task RunDeleteUserAsync(string targetUsername)
 
 async Task RunCreateAsync(string name, string content)
 {
+    WriteLineColor($"Creating \"{name}\" and running the pipeline…", ConsoleColor.Gray);
     var result = await client.CreateAsync(name, content);
     PrintPipelineResult(result);
 }
 
 async Task RunEditAsync(string name, string content)
 {
+    WriteLineColor($"Submitting a new version of \"{name}\"…", ConsoleColor.Gray);
     var result = await client.EditAsync(name, content);
     PrintPipelineResult(result);
+}
+
+async Task RunRollbackAsync(string name, int? version)
+{
+    // In the REPL with no version given, show the history and let the user
+    // pick; one-shot calls keep the "previous version" default.
+    if (version == null && isInteractive)
+    {
+        var info = await client.ShowAsync(name, null);
+        var live = info.Record.Environments.Prod ?? info.Record.History.Last().Version;
+        var candidates = info.Record.History.Where(h => h.Version != live).OrderByDescending(h => h.Version).ToList();
+        if (candidates.Count == 0)
+        {
+            WriteLineColor("Nothing to roll back to — only one version exists.", ConsoleColor.Yellow);
+            return;
+        }
+        var previous = candidates.Where(h => h.Version < live).Select(h => (int?)h.Version).DefaultIfEmpty(null).Max() ?? candidates[0].Version;
+        WriteLineColor($"Versions of \"{name}\" (live: v{live})", ConsoleColor.Cyan);
+        foreach (var h in candidates)
+        {
+            var flat = h.Content.Replace("\r", " ").Replace("\n", " ");
+            var preview = flat.Length > 50 ? flat[..50] + "…" : flat;
+            WriteColor($"  v{h.Version,-3}", ConsoleColor.Green);
+            WriteLineColor($" {h.CreatedAt.ToLocalTime():MMM d HH:mm}  {preview}", ConsoleColor.Gray);
+        }
+        Console.Write($"Restore which version? [Enter = v{previous}, q = cancel] ");
+        var answer = Console.ReadLine()?.Trim() ?? "";
+        if (answer.Equals("q", StringComparison.OrdinalIgnoreCase))
+        {
+            WriteLineColor("Cancelled.", ConsoleColor.Yellow);
+            return;
+        }
+        version = answer.Length == 0 ? previous : ParseVersionToken(answer);
+    }
+
+    WriteLineColor("Rolling back and running the pipeline…", ConsoleColor.Gray);
+    PrintPipelineResult(await client.RollbackAsync(name, version));
 }
 
 async Task RunDeleteAsync(string name)
@@ -356,7 +435,7 @@ async Task RunListAsync()
     var items = await client.ListAsync();
     if (items.Count == 0)
     {
-        Console.WriteLine("No prompts yet. Use `prompt-vcs create <name>` to add one.");
+        Console.WriteLine("No prompts yet. Create one with: new <name> <prompt text>");
         return;
     }
     // "owner" only means something when the caller can see more than their
@@ -364,22 +443,41 @@ async Task RunListAsync()
     // for a normal user every row is their own, so the column would just
     // repeat their own username uselessly.
     var showOwner = items.Any(r => r.Owner != null) && items.Select(r => r.Owner).Distinct().Count() > 1;
-    Console.WriteLine(string.Join("\t", showOwner ? new[] { "", "name", "owner", "dev", "qa", "prod", "latest build" } : new[] { "", "name", "dev", "qa", "prod", "latest build" }));
-    foreach (var r in items.OrderByDescending(r => r.IsFavorite))
+    var headers = showOwner
+        ? new[] { "", "NAME", "OWNER", "DEV", "QA", "PROD", "LATEST BUILD" }
+        : new[] { "", "NAME", "DEV", "QA", "PROD", "LATEST BUILD" };
+    var rows = new List<(string Text, ConsoleColor? Color)[]>();
+    foreach (var r in items.OrderByDescending(r => r.IsFavorite).ThenBy(r => r.Name))
     {
-        var star = r.IsFavorite ? "★" : " ";
-        var cols = showOwner
-            ? new[] { star, r.Name, r.Owner ?? "-", r.Dev?.ToString() ?? "-", r.Qa?.ToString() ?? "-", r.Prod?.ToString() ?? "-" }
-            : new[] { star, r.Name, r.Dev?.ToString() ?? "-", r.Qa?.ToString() ?? "-", r.Prod?.ToString() ?? "-" };
-        Console.Write(string.Join("\t", cols) + "\t");
-        if (r.LatestBuild != null)
-        {
-            WriteColor($"{r.LatestBuild.Status} (v{r.LatestBuild.BuildVersion})", BuildStatusColor(r.LatestBuild.Status));
-        }
-        else
-        {
-            Console.Write("-");
-        }
+        var cells = new List<(string Text, ConsoleColor? Color)> { (r.IsFavorite ? "★" : " ", ConsoleColor.Yellow), (r.Name, null) };
+        if (showOwner) cells.Add((r.Owner ?? "-", ConsoleColor.Gray));
+        cells.Add((Env(r.Dev), null));
+        cells.Add((Env(r.Qa), null));
+        cells.Add((Env(r.Prod), null));
+        cells.Add(r.LatestBuild != null
+            ? ($"{BuildIcon(r.LatestBuild.Status)} {r.LatestBuild.Status} (v{r.LatestBuild.BuildVersion})", BuildStatusColor(r.LatestBuild.Status))
+            : ("-", ConsoleColor.Gray));
+        rows.Add(cells.ToArray());
+    }
+    PrintTable(headers, rows);
+    WriteLineColor($"{items.Count} prompt{(items.Count == 1 ? "" : "s")}", ConsoleColor.Gray);
+}
+
+static string BuildIcon(string status) => status switch { "success" => "✓", "failed" => "✗", "skipped" => "•", _ => "…" };
+
+static string Env(int? v) => v != null ? $"v{v}" : "-";
+
+static void PrintTable(string[] headers, List<(string Text, ConsoleColor? Color)[]> rows)
+{
+    var widths = headers.Select((h, i) => Math.Max(h.Length, rows.Max(r => r[i].Text.Length))).ToArray();
+    Console.Write("  ");
+    for (var i = 0; i < headers.Length; i++) WriteColor(headers[i].PadRight(widths[i] + 2), ConsoleColor.Cyan);
+    Console.WriteLine();
+    WriteLineColor("  " + new string('─', widths.Sum() + 2 * widths.Length), ConsoleColor.Gray);
+    foreach (var row in rows)
+    {
+        Console.Write("  ");
+        for (var i = 0; i < row.Length; i++) WriteColor(row[i].Text.PadRight(widths[i] + 2), row[i].Color);
         Console.WriteLine();
     }
 }
@@ -396,33 +494,34 @@ async Task RunShowAsync(string name, int? version)
 {
     var result = await client.ShowAsync(name, version);
     var record = result.Record;
-    Console.WriteLine($"# {record.Name} (v{result.Version})");
-    Console.WriteLine();
+    WriteColor(record.Name, ConsoleColor.Cyan);
+    WriteLineColor($"  v{result.Version}", ConsoleColor.Yellow);
+    WriteLineColor(new string('─', 40), ConsoleColor.Gray);
     Console.WriteLine(result.Content);
-    Console.WriteLine();
-    Console.WriteLine($"environments: dev={record.Environments.Dev?.ToString() ?? "-"} qa={record.Environments.Qa?.ToString() ?? "-"} prod={record.Environments.Prod?.ToString() ?? "-"}");
-    Console.WriteLine($"versions: {string.Join(", ", record.History.Select(h => h.Version))}");
+    WriteLineColor(new string('─', 40), ConsoleColor.Gray);
+    Console.WriteLine($"Environments  dev {Env(record.Environments.Dev)}  ·  qa {Env(record.Environments.Qa)}  ·  prod {Env(record.Environments.Prod)}");
+    Console.WriteLine($"Versions      {string.Join("  ", record.History.Select(h => "v" + h.Version))}");
     if (record.QaCheckpoints.Count > 0)
     {
         Console.WriteLine();
-        Console.WriteLine("qa checkpoints:");
+        WriteLineColor("QA", ConsoleColor.Cyan);
         foreach (var cp in record.QaCheckpoints)
         {
-            Console.Write($"  v{cp.Version} — ");
-            WriteColor(cp.Passed ? "passed" : "failed", cp.Passed ? ConsoleColor.Green : ConsoleColor.Red);
-            Console.WriteLine($" ({cp.Timestamp:O})");
+            Console.Write($"  v{cp.Version,-3} ");
+            WriteColor(cp.Passed ? "✓ passed" : "✗ failed", cp.Passed ? ConsoleColor.Green : ConsoleColor.Red);
+            WriteLineColor($"  {cp.Timestamp.ToLocalTime():MMM d, HH:mm}", ConsoleColor.Gray);
         }
     }
     if (record.Builds.Count > 0)
     {
         Console.WriteLine();
-        Console.WriteLine("builds:");
+        WriteLineColor("Builds", ConsoleColor.Cyan);
         foreach (var b in record.Builds)
         {
-            var suffix = b.ArtifactUrl != null ? $" — {ResolveArtifactUrl(b.ArtifactUrl)}" : "";
-            Console.Write($"  build v{b.BuildVersion} (prompt v{b.PromptVersion}) — ");
-            WriteColor(b.Status, BuildStatusColor(b.Status));
-            Console.WriteLine(suffix);
+            Console.Write($"  build v{b.BuildVersion} (prompt v{b.PromptVersion})  ");
+            WriteColor($"{BuildIcon(b.Status)} {b.Status}", BuildStatusColor(b.Status));
+            if (b.ArtifactUrl != null) WriteColor($"  {ResolveArtifactUrl(b.ArtifactUrl)}", ConsoleColor.Gray);
+            Console.WriteLine();
         }
     }
 }
@@ -450,13 +549,19 @@ async Task RunDownloadAsync(string name, string? outputPath)
     var bytes = await response.Content.ReadAsByteArrayAsync();
     var path = outputPath ?? $"{name}.html";
     await File.WriteAllBytesAsync(path, bytes);
-    WriteLineColor($"Saved to {Path.GetFullPath(path)}", ConsoleColor.Green);
+    WriteLineColor($"✓ Saved to {Path.GetFullPath(path)}", ConsoleColor.Green);
 }
 
-async Task RunDiffAsync(string name, string v1Raw, string v2Raw)
+async Task RunDiffAsync(string name, int? v1Arg, int? v2Arg)
 {
-    var v1 = int.Parse(v1Raw);
-    var v2 = int.Parse(v2Raw);
+    // Defaults: no versions = last two; one version = that one vs. the latest.
+    var versions = (await client.ShowAsync(name, null)).Record.History.Select(h => h.Version).OrderBy(v => v).ToList();
+    if (versions.Count < 2 && (v1Arg == null || v2Arg == null))
+    {
+        throw new InvalidOperationException($"\"{name}\" has only one version — nothing to compare.");
+    }
+    var v2 = v2Arg ?? versions[^1];
+    var v1 = v1Arg ?? versions.Where(v => v < v2).DefaultIfEmpty(versions[0]).Max();
     var diff = await client.DiffAsync(name, v1, v2);
 
     PrintVersionSummary(diff.V1);
@@ -523,14 +628,14 @@ void PrintPipelineResult(PipelineResultDto result)
 
     if (cp.Passed)
     {
-        Console.Write($"v{result.Version} ");
-        WriteLineColor("QA passed", ConsoleColor.Green);
+        Console.Write($"v{result.Version}  ");
+        WriteLineColor("✓ QA passed", ConsoleColor.Green);
     }
     else
     {
         var (label, check) = FindFailedCheck(cp.Checks);
-        Console.Write($"v{result.Version} ");
-        WriteColor("QA failed", ConsoleColor.Red);
+        Console.Write($"v{result.Version}  ");
+        WriteColor("✗ QA failed", ConsoleColor.Red);
         Console.WriteLine($" — {label}:");
         if (check.Detail != null)
         {
@@ -602,6 +707,7 @@ static string AnsiCode(ConsoleColor color) => color switch
     ConsoleColor.Yellow => "\x1b[33m",
     ConsoleColor.Cyan => "\x1b[36m",
     ConsoleColor.Magenta => "\x1b[35m",
+    ConsoleColor.Gray => "\x1b[90m",
     _ => "",
 };
 
@@ -622,6 +728,13 @@ static string ReadContent(string[] args, bool isInteractive)
     var file = GetOption(args, "--file", "-f");
     if (file != null) return File.ReadAllText(file);
 
+    // Bare words after the name are the prompt itself: `new todo A todo app`.
+    var rest = args.Skip(2).ToArray();
+    if (rest.Length > 0 && !rest.Any(a => a.StartsWith('-')))
+    {
+        return string.Join(" ", rest);
+    }
+
     // Reading the rest of stdin only makes sense for one-shot invocation
     // (e.g. `echo "..." | pvcs create x`) — inside the REPL, stdin is the
     // same stream driving the command loop, so this would swallow every
@@ -631,7 +744,14 @@ static string ReadContent(string[] args, bool isInteractive)
         return Console.In.ReadToEnd();
     }
 
-    throw new CliUsageException("No prompt content given. Use --content or --file.");
+    if (isInteractive)
+    {
+        WriteColor("Prompt: ", ConsoleColor.Cyan);
+        var typed = Console.ReadLine()?.Trim();
+        if (!string.IsNullOrEmpty(typed)) return typed;
+    }
+
+    throw new CliUsageException("No prompt text given.");
 }
 
 static string? GetOption(string[] args, string longName, string shortName)
@@ -643,10 +763,20 @@ static string? GetOption(string[] args, string longName, string shortName)
     return null;
 }
 
-static int? ParseIntOption(string[] args, string longName, string shortName)
+/// "3" and "v3" both mean version 3.
+static int ParseVersionToken(string token)
 {
-    var value = GetOption(args, longName, shortName);
-    return value != null ? int.Parse(value) : null;
+    if (!int.TryParse(token.TrimStart('v', 'V'), out var n)) throw new CliUsageException($"Not a version number: {token}");
+    return n;
+}
+
+/// Version from --version/-v, or else a bare positional token at `index`.
+static int? ParseVersionArg(string[] args, int index, string longName, string shortName)
+{
+    var opt = GetOption(args, longName, shortName);
+    if (opt != null) return ParseVersionToken(opt);
+    if (index < args.Length && !args[index].StartsWith('-')) return ParseVersionToken(args[index]);
+    return null;
 }
 
 static bool? ParseBoolOption(string[] args, string longName, string shortName)
@@ -703,34 +833,48 @@ static void PrintUsage()
     // terminal is often narrower than a desktop console, and long aligned
     // lines wrap mid-word there since there's no reflow, just a fixed column
     // count.
-    Console.WriteLine("prompt-vcs — version control for prompts with an automatic dev/qa/prod pipeline");
+    WriteLineColor("PromptVCS — version control for prompts", ConsoleColor.Cyan);
+
+    PrintSection("Prompts");
+    PrintCommand("new <name> <text>", "Create a prompt  (alias: create)");
+    PrintCommand("edit <name> <text>", "Submit a new version  (alias: e)");
+    PrintCommand("ls", "List prompts  (alias: list)");
+    PrintCommand("show <name> [v]", "View a prompt or version  (alias: cat)");
+    PrintCommand("diff <name> [v1] [v2]", "Compare versions (default: last two)");
+    PrintCommand("rollback <name> [v]", "Restore a version as a new one  (alias: rb)");
+    PrintCommand("dl <name> [path]", "Save the generated site as a file");
+    PrintCommand("fav <name>", "Toggle the favorite star");
+    PrintCommand("mv <name> <new>", "Rename a prompt");
+    PrintCommand("rm <name>", "Delete a prompt");
+
+    PrintSection("Account");
+    PrintCommand("whoami", "Show current user  (alias: who)");
+    PrintCommand("passwd <old> <new>", "Change your password");
+    PrintCommand("rename <new> <pass>", "Change your username");
+    PrintCommand("logout", "Sign out");
+
+    PrintSection("Admin");
+    PrintCommand("users", "List users");
+    PrintCommand("adduser <u> <p> [--admin]", "Create a user");
+    PrintCommand("updateuser <u> [options]", "Options: --username, --password, --admin");
+    PrintCommand("deleteuser <u>", "Delete a user and their prompts");
+    PrintCommand("reset", "Delete everything");
+
     Console.WriteLine();
-    Console.WriteLine("Commands:");
-    PrintCommand("logout", "Logs out of the current session");
-    PrintCommand("passwd <currentPassword> <newPassword>", "Changes your password");
-    PrintCommand("rename <newUsername> <currentPassword>", "Changes your username");
-    PrintCommand("create <name> [--content <text> | --file <path>]", "Creates a new app from a prompt");
-    PrintCommand("edit <name> [--content <text> | --file <path>]", "Updates an existing app with a new prompt");
-    PrintCommand("rollback <name> [--version <n>]", "Restores the previous (or a given) version as a new version");
-    PrintCommand("delete <name>", "Deletes a prompt (owner or admin only)");
-    PrintCommand("renameprompt <name> <newName>", "Renames a prompt (owner or admin only)");
-    PrintCommand("favorite <name>", "Toggles a prompt's favorite star (owner or admin only)");
-    PrintCommand("list", "Lists all apps");
-    PrintCommand("show <name> [--version <n>]", "Shows a specific version of an app");
-    PrintCommand("diff <name> <v1> <v2>", "Shows the differences between two versions of an app");
-    PrintCommand("download <name> [--output <path>]", "Saves the generated HTML artifact to a local file");
-    PrintCommand("reset", "Deletes all apps and resets the store (admin only)");
-    PrintCommand("whoami", "Shows the current username and role");
-    PrintCommand("users", "Lists all registered users (admin only)");
-    PrintCommand("adduser <username> <password> [--admin]", "Creates a new user account (admin only)");
-    PrintCommand("updateuser <username> [--username <new>] [--password <new>] [--admin true|false]", "Updates another user's account (admin only)");
-    PrintCommand("deleteuser <username>", "Deletes a user and everything they owned (admin only)");
+    WriteLineColor("Tips: write versions as 3 or v3. Omit the text (e.g. `new todo`)", ConsoleColor.Gray);
+    WriteLineColor("and you'll be prompted for it. `rollback <name>` lets you pick.", ConsoleColor.Gray);
+}
+
+static void PrintSection(string title)
+{
+    Console.WriteLine();
+    WriteLineColor(title.ToUpperInvariant(), ConsoleColor.Yellow);
 }
 
 static void PrintCommand(string usage, string description)
 {
     WriteLineColor($"  {usage}", ConsoleColor.Green);
-    Console.WriteLine($"      {description}");
+    WriteLineColor($"      {description}", ConsoleColor.Gray);
 }
 
 class CliUsageException(string message) : Exception(message);

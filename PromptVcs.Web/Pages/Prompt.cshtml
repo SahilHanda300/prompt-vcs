@@ -91,16 +91,36 @@
                         <div class="mt-4 pt-4 border-t border-brown-200 dark:border-brown-700">
                             <button type="button" id="rollback-open"
                                     class="px-5 py-2 rounded-lg bg-brown-200 hover:bg-brown-300 dark:bg-brown-700 dark:hover:bg-brown-600 text-brown-800 dark:text-brown-100 font-semibold text-sm transition active:scale-[0.97]">
-                                &larr; Roll back to previous version
+                                &larr; Roll back to a previous version
                             </button>
                         </div>
 
                         <dialog id="rollback-modal" aria-labelledby="rollback-title"
                                 class="m-auto w-[calc(100%-3rem)] max-w-md p-0 rounded-xl border border-brown-200 dark:border-brown-700 bg-white dark:bg-brown-800 text-brown-800 dark:text-brown-100 shadow-xl backdrop:bg-black/50">
                             <form method="post" asp-page-handler="Rollback" class="p-6">
-                                <h3 id="rollback-title" class="text-lg font-semibold mb-2">Roll back to v@(rollbackTarget)?</h3>
+                                <h3 id="rollback-title" class="text-lg font-semibold mb-2">Roll back to which version?</h3>
+                                <fieldset class="mb-4">
+                                    <legend class="block text-xs font-medium mb-2 text-brown-500 dark:text-brown-400">Select a version to restore</legend>
+                                    <div class="flex flex-col gap-2 max-h-64 overflow-y-auto pr-1">
+                                        @foreach (var h in record.History.Where(h => h.Version != liveVersion).OrderByDescending(h => h.Version))
+                                        {
+                                            var flat = h.Content.Replace("\r", " ").Replace("\n", " ");
+                                            var preview = flat.Length > 90 ? flat.Substring(0, 90) + "…" : flat;
+                                            <label class="block cursor-pointer">
+                                                <input type="radio" name="version" value="@h.Version" class="peer sr-only" checked="@(h.Version == rollbackTarget)" />
+                                                <span class="block rounded-lg border border-brown-200 dark:border-brown-700 px-3.5 py-2.5 transition hover:bg-brown-50 dark:hover:bg-brown-900 peer-checked:border-brown-500 peer-checked:bg-brown-100 dark:peer-checked:bg-brown-700 peer-focus-visible:ring-2 peer-focus-visible:ring-brown-400">
+                                                    <span class="flex items-center justify-between gap-3">
+                                                        <span class="text-sm font-semibold">v@(h.Version)</span>
+                                                        <span class="text-xs text-brown-500 dark:text-brown-400">@h.CreatedAt.ToLocalTime().ToString("MMM d, yyyy HH:mm")</span>
+                                                    </span>
+                                                    <span class="block mt-1 text-xs text-brown-500 dark:text-brown-400 truncate">@preview</span>
+                                                </span>
+                                            </label>
+                                        }
+                                    </div>
+                                </fieldset>
                                 <p class="text-sm text-brown-500 dark:text-brown-400 mb-1">
-                                    This restores the text of v@(rollbackTarget) as a <strong>new version</strong> and runs the full pipeline again (QA, then site regeneration).
+                                    This restores the text of the selected version as a <strong>new version</strong> and runs the full pipeline again (QA, then site regeneration).
                                 </p>
                                 <p class="text-sm text-brown-500 dark:text-brown-400 mb-6">
                                     Version history is kept &mdash; nothing is deleted. Current live version: v@(liveVersion).

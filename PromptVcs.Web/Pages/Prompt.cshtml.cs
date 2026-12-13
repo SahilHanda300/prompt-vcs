@@ -109,15 +109,17 @@ public class PromptModel : PageModel
         }
     }
 
-    public async Task<IActionResult> OnPostRollbackAsync()
+    public async Task<IActionResult> OnPostRollbackAsync(int? version)
     {
         var token = User.GetSessionToken();
         if (token == null) return RedirectToPage("/Login");
 
         try
         {
-            var result = await _client.RollbackAsync(Name, null, token);
-            FlashSuccessMessage = $"Rolled back — restored the previous version as v{result.Version}.";
+            var result = await _client.RollbackAsync(Name, version, token);
+            FlashSuccessMessage = version.HasValue
+                ? $"Rolled back — restored v{version} as v{result.Version}."
+                : $"Rolled back — restored the previous version as v{result.Version}.";
             return RedirectToPage("/Prompt", new { name = Name });
         }
         catch (InvalidOperationException ex)
