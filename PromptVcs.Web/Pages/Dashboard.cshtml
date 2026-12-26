@@ -12,7 +12,7 @@
 
     <div class="bg-white dark:bg-brown-800 border border-brown-200 dark:border-brown-700 rounded-xl p-5 sm:p-6 mb-10">
         <h2 class="text-lg font-semibold mb-4">New prompt</h2>
-        <form method="post" asp-page-handler="Create" enctype="multipart/form-data" class="flex flex-col gap-4">
+        <form method="post" asp-page-handler="Create" enctype="multipart/form-data" data-progress-field="NewPromptName" class="flex flex-col gap-4">
             <div>
                 <label for="NewPromptName" class="block text-sm font-medium mb-1.5">Name</label>
                 <input type="text" id="NewPromptName" name="NewPromptName" value="@Model.NewPromptName" maxlength="80"

@@ -6,17 +6,11 @@ using PromptVcs.McpServer.Services;
 using PromptVcs.McpServer.Tools;
 
 const string DefaultPort = "5279";
-// Render (and most PaaS hosts) inject PORT and expect the app to bind it;
-// PROMPTVCS_MCP_PORT stays as a manual override for local/other-host use.
-var port = Environment.GetEnvironmentVariable("PORT")
-    ?? Environment.GetEnvironmentVariable("PROMPTVCS_MCP_PORT")
-    ?? DefaultPort;
+var port = Environment.GetEnvironmentVariable("PROMPTVCS_MCP_PORT") ?? DefaultPort;
 
 var builder = WebApplication.CreateBuilder(args);
-// 0.0.0.0, not localhost — localhost only accepts loopback connections, so
-// a container's own healthcheck/reverse proxy (or anyone outside the
-// container) couldn't reach the app at all if it bound to localhost.
-builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+// Loopback only: PromptVCS runs on this machine and is not exposed to the network.
+builder.WebHost.UseUrls($"http://localhost:{port}");
 
 // ClientTimeoutInterval/KeepAliveInterval raised past SignalR's 30s
 // defaults to match the Runner's own HubConnectionBuilder settings and
@@ -33,10 +27,13 @@ builder.Services.AddSignalR(options =>
     options.KeepAliveInterval = TimeSpan.FromSeconds(15);
 });
 
-builder.Services.AddSingleton<MongoDatabaseProvider>();
+var sqlConnectionString = Environment.GetEnvironmentVariable("PROMPTVCS_SQL_CONNECTION")
+    ?? builder.Configuration.GetConnectionString("PromptVcs")
+    ?? throw new InvalidOperationException("No SQL Server connection string configured.");
+builder.Services.AddSingleton(_ => new SqlDatabase(sqlConnectionString));
 builder.Services.AddSingleton<IServerStore, ServerStore>();
-builder.Services.AddSingleton<IDataProtectionKeyStore, MongoDataProtectionKeyStore>();
 builder.Services.AddSingleton<RunnerRegistry>();
+builder.Services.AddSingleton<BuildProgressTracker>();
 builder.Services.AddSingleton<RunnerDispatchInvoker>();
 builder.Services.AddSingleton<IClaudeCodeInvoker>(sp => sp.GetRequiredService<RunnerDispatchInvoker>());
 
@@ -58,11 +55,15 @@ builder.Services.AddSingleton<ILiveContentService, LiveContentService>();
 // storage all in one class.
 builder.Services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
 builder.Services.AddSingleton<IPasswordPolicy, PasswordPolicy>();
-builder.Services.AddSingleton<IUserRepository, MongoUserRepository>();
-builder.Services.AddSingleton<ISessionRepository, MongoSessionRepository>();
+builder.Services.AddSingleton<IUserRepository, SqlUserRepository>();
+builder.Services.AddSingleton<ISessionRepository, SqlSessionRepository>();
 builder.Services.AddSingleton<IAuthService, AuthService>();
 
-var cliDllPath = Environment.GetEnvironmentVariable("PROMPTVCS_CLI_PATH") ?? "/app/cli/prompt-vcs.dll";
+// The CLI behind /terminal. The project reference builds it alongside the
+// server, into the matching bin/<configuration>/<framework> folder.
+var outputSubPath = Path.GetRelativePath(Path.Combine(AppContext.BaseDirectory, "../.."), AppContext.BaseDirectory);
+var cliDllPath = Environment.GetEnvironmentVariable("PROMPTVCS_CLI_PATH")
+    ?? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../PromptVcs.Cli/bin", outputSubPath, "prompt-vcs.dll"));
 builder.Services.AddSingleton(_ => new TerminalSessionManager(cliDllPath, int.Parse(port)));
 
 builder.Services
@@ -72,6 +73,9 @@ builder.Services
     .WithTools<AuthTools>();
 
 var app = builder.Build();
+
+// Fail at startup, not on the first request, if SQL Server can't be reached.
+await app.Services.GetRequiredService<SqlDatabase>().InitializeAsync();
 
 app.UseWebSockets();
 app.UseStaticFiles(); // default wwwroot — serves wwwroot/terminal.html at /terminal.html
@@ -142,6 +146,10 @@ app.UseStaticFiles(new StaticFileOptions
 app.MapGet("/", () => "PromptVCS MCP server is running. MCP endpoint: /mcp, runner hub: /runnerhub, artifacts: /site/<promptId>/, terminal: /terminal");
 app.MapGet("/terminal", () => Results.Redirect("/terminal.html"));
 
+// The terminal page's "Web App" link, so it follows the web app's port.
+var webUrl = $"http://localhost:{Environment.GetEnvironmentVariable("PROMPTVCS_WEB_PORT") ?? "3000"}";
+app.MapGet("/web", () => Results.Redirect(webUrl));
+
 // Downloads the last generated build's HTML source as a file — the static
 // on-disk snapshot (same one a /site/{id}/v{n}/ link serves), not a fresh
 // live-rendered copy: a download should be an instant, predictable file,
@@ -157,32 +165,8 @@ app.MapGet("/site/{id}/download", async (string id, IServerStore store, IArtifac
     return Results.File(System.Text.Encoding.UTF8.GetBytes(html), "text/html", $"{record.Name}.html");
 });
 
-// Server-to-server only (PromptVcs.Web's Data Protection keyring, see
-// IDataProtectionKeyStore) — gated by a shared secret, not a user session,
-// since there's no logged-in user at the point Web needs to read/write its
-// own keyring. Not a security boundary against a determined attacker who
-// also has the secret, same trust model as PROMPTVCS_RUNNER_TOKEN.
-bool InternalRequestAuthorized(HttpContext ctx)
-{
-    var expected = Environment.GetEnvironmentVariable("PROMPTVCS_INTERNAL_SECRET");
-    if (string.IsNullOrEmpty(expected)) return false;
-    return ctx.Request.Headers["X-Internal-Secret"] == expected;
-}
-
-app.MapGet("/internal/dataprotection-keys", async (HttpContext ctx, IDataProtectionKeyStore store) =>
-{
-    if (!InternalRequestAuthorized(ctx)) return Results.Unauthorized();
-    return Results.Ok(await store.GetAllAsync());
-});
-app.MapPost("/internal/dataprotection-keys", async (HttpContext ctx, IDataProtectionKeyStore store, DataProtectionKeyUpload body) =>
-{
-    if (!InternalRequestAuthorized(ctx)) return Results.Unauthorized();
-    await store.StoreAsync(body.Id, body.Xml);
-    return Results.Ok();
-});
-
-// CLI-facing auth on /mcp is now per-user, via MongoDB-backed login (see
-// AuthTools/MongoAuthService) rather than a single shared token: every tool
+// CLI-facing auth on /mcp is now per-user, via SQL Server-backed login (see
+// AuthTools/AuthService) rather than a single shared token: every tool
 // except login/register validates a sessionToken argument itself. There is
 // deliberately no blanket gate in front of /mcp anymore — login/register
 // have to be reachable before a caller has any session to present.
@@ -198,7 +182,7 @@ app.Map("/terminal-ws", async context =>
     }
 
     // No token gate here anymore — the spawned CLI's own register/login
-    // (MongoDB-backed) is the real gate now, same as /mcp. Anyone can open a
+    // (SQL Server-backed) is the real gate now, same as /mcp. Anyone can open a
     // terminal session, but they can't do anything beyond register/login
     // without real credentials.
     var terminalSessions = context.RequestServices.GetRequiredService<TerminalSessionManager>();
@@ -212,33 +196,11 @@ app.Lifetime.ApplicationStarted.Register(() =>
     Console.ForegroundColor = ConsoleColor.Green;
     Console.WriteLine("PromptVCS MCP Server Live!");
     Console.ForegroundColor = previous;
-    var publicUrl = Environment.GetEnvironmentVariable("RENDER_EXTERNAL_URL") ?? $"http://localhost:{port}";
+    var publicUrl = $"http://localhost:{port}";
     Console.WriteLine($"  MCP endpoint: {publicUrl}/mcp");
     Console.WriteLine($"  Runner hub:   {publicUrl}/runnerhub");
     Console.WriteLine($"  Artifacts:    {publicUrl}/site/<promptId>/");
     Console.WriteLine($"  Terminal:     {publicUrl}/terminal");
-    if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PROMPTVCS_RUNNER_TOKEN")))
-    {
-        WriteWarning("  Warning: PROMPTVCS_RUNNER_TOKEN is not set — any runner can connect.");
-    }
-    if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PROMPTVCS_MONGO_URI")))
-    {
-        WriteWarning("  Warning: PROMPTVCS_MONGO_URI is not set — MongoDB now backs both auth and the prompt store itself, so every command will fail.");
-    }
-    if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PROMPTVCS_INTERNAL_SECRET")))
-    {
-        WriteWarning("  Warning: PROMPTVCS_INTERNAL_SECRET is not set — PromptVcs.Web can't persist its Data Protection keyring, so it will stay ephemeral.");
-    }
 });
 
-static void WriteWarning(string text)
-{
-    var previous = Console.ForegroundColor;
-    Console.ForegroundColor = ConsoleColor.Yellow;
-    Console.WriteLine(text);
-    Console.ForegroundColor = previous;
-}
-
 app.Run();
-
-record DataProtectionKeyUpload(string Id, string Xml);

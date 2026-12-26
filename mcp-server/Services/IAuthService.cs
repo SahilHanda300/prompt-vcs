@@ -9,8 +9,6 @@ namespace PromptVcs.McpServer.Services;
 /// </summary>
 public interface IAuthService
 {
-    bool IsConfigured { get; }
-
     Task<List<(string Username, bool IsAdmin)>> ListUsersAsync();
     Task<(bool Success, string? Message, string? SessionToken, bool IsAdmin)> RegisterAsync(string username, string password);
     Task<(bool Success, string? Message, string? SessionToken, bool IsAdmin)> LoginAsync(string username, string password);

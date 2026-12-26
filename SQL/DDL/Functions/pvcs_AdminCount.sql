@@ -1,0 +1,7 @@
+CREATE OR ALTER FUNCTION dbo.pvcs_AdminCount()
+RETURNS BIGINT
+AS
+BEGIN
+    RETURN (SELECT COUNT_BIG(*) FROM dbo.pvcs_Users WHERE IsAdmin = 1);
+END;
+GO

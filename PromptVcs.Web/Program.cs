@@ -1,56 +1,32 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.AspNetCore.DataProtection;
-using Microsoft.AspNetCore.DataProtection.KeyManagement;
-using Microsoft.AspNetCore.DataProtection.Repositories;
 using PromptVcs.Web;
 
 // How often an already-signed-in cookie's role/username is re-checked
 // against the live server, rather than trusted as-is until it expires.
 // Exists because an admin action (demote/rename, see AdminUpdateUserAsync)
-// takes effect in MongoDB immediately, but a browser's cookie is an
+// takes effect in the database immediately, but a browser's cookie is an
 // independent copy of that same information made at login time — without
 // this, a just-demoted admin would keep seeing the "Admin" nav link and
 // reaching /Admin for up to 30 days, until their cookie happened to expire.
 var revalidationInterval = TimeSpan.FromSeconds(30);
 
-const string DefaultPort = "5285";
-// Render (and most PaaS hosts) inject PORT and expect the app to bind it;
-// PROMPTVCS_WEB_PORT stays as a manual override for local/other-host use.
-var port = Environment.GetEnvironmentVariable("PORT")
-    ?? Environment.GetEnvironmentVariable("PROMPTVCS_WEB_PORT")
-    ?? DefaultPort;
+const string DefaultPort = "3000";
+var port = Environment.GetEnvironmentVariable("PROMPTVCS_WEB_PORT") ?? DefaultPort;
 
 var builder = WebApplication.CreateBuilder(args);
-// 0.0.0.0, not localhost — localhost only accepts loopback connections, so
-// a container's own healthcheck/reverse proxy (or anyone outside the
-// container) couldn't reach the app at all if it bound to localhost.
-builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+// Loopback only: PromptVCS runs on this machine and is not exposed to the network.
+builder.WebHost.UseUrls($"http://localhost:{port}");
 
 builder.Services.AddSingleton<ServerClient>();
-
-// Keeps antiforgery tokens and the auth cookie valid across a Render
-// free-tier idle spin-down/wake (or any restart) — without this, the
-// default Data Protection keyring lives only on the container's ephemeral
-// disk, so every restart invalidates every form open in a browser and
-// signs every logged-in user out. See McpXmlRepository.
-builder.Services.AddHttpClient<McpXmlRepository>(client =>
-{
-    client.BaseAddress = new Uri(ServerClient.SiteBaseUrl() + "/");
-    var secret = Environment.GetEnvironmentVariable("PROMPTVCS_INTERNAL_SECRET");
-    if (!string.IsNullOrEmpty(secret)) client.DefaultRequestHeaders.Add("X-Internal-Secret", secret);
-});
-builder.Services.AddDataProtection().SetApplicationName("PromptVcsWeb");
-builder.Services.AddOptions<KeyManagementOptions>()
-    .Configure<McpXmlRepository>((options, repo) => options.XmlRepository = repo);
 
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
     {
         options.Cookie.Name = "PromptVcsWebAuth";
         options.LoginPath = "/Login";
-        // Matches MongoAuthService.SessionLifetime server-side — the cookie
+        // Matches AuthService.SessionLifetime server-side — the cookie
         // shouldn't outlive the session token it carries.
         options.ExpireTimeSpan = TimeSpan.FromDays(30);
         options.SlidingExpiration = true;
@@ -130,5 +106,20 @@ app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapRazorPages();
+
+// Polled by the progress bar while a create/edit/rollback is running.
+app.MapGet("/progress", async (string name, HttpContext context, ServerClient client) =>
+{
+    var token = context.User.GetSessionToken();
+    if (token == null) return Results.Unauthorized();
+    try
+    {
+        return Results.Json(await client.ProgressAsync(name, token));
+    }
+    catch (InvalidOperationException)
+    {
+        return Results.Json(new ProgressResultDto(null));
+    }
+}).RequireAuthorization();
 
 app.Run();

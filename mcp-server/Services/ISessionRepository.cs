@@ -2,13 +2,13 @@ namespace PromptVcs.McpServer.Services;
 
 /// <summary>
 /// Storage for session tokens — single responsibility: reading/writing
-/// SessionDocuments. No expiry-policy decisions beyond what's asked
+/// sessions. No expiry-policy decisions beyond what's asked
 /// (AuthService decides what "expired" means and acts on it).
 /// </summary>
 public interface ISessionRepository
 {
-    Task<SessionDocument?> FindByTokenAsync(string token);
-    Task InsertAsync(SessionDocument session);
+    Task<UserSession?> FindByTokenAsync(string token);
+    Task InsertAsync(UserSession session);
     Task DeleteByTokenAsync(string token);
 
     /// Only the caller's own current session — used by self-service rename.

@@ -38,3 +38,7 @@ public record DeletePromptResultDto(bool Deleted);
 public record RenamePromptResultDto(bool Renamed, string Name);
 public record ToggleFavoriteResultDto(bool IsFavorite);
 public record WhoAmIResultDto(string Username, bool IsAdmin);
+
+public record BuildProgressDto(int Percent, int Ceiling, string Message);
+
+public record ProgressResultDto(BuildProgressDto? State);

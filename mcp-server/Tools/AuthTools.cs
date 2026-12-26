@@ -8,7 +8,7 @@ using PromptVcs.McpServer.Services;
 namespace PromptVcs.McpServer.Tools;
 
 /// <summary>
-/// Login/logout/register — the CLI's identity now comes from MongoDB, not a
+/// Login/logout/register — the CLI's identity now comes from SQL Server, not a
 /// shared token. Same {"status":"ok"|"error",...} envelope as PromptTools.
 /// </summary>
 [McpServerToolType]
@@ -72,8 +72,6 @@ public class AuthTools
         [Description("Username")] string username,
         [Description("Password")] string password)
     {
-        if (!_auth.IsConfigured) return Error("Server has no MongoDB connection configured (PROMPTVCS_MONGO_URI unset).");
-
         var (success, message, sessionToken, isAdmin) = await _auth.LoginAsync(username, password);
         return success ? Ok(new { sessionToken, isAdmin }) : Error(message!);
     }
@@ -81,8 +79,6 @@ public class AuthTools
     [McpServerTool(Name = "logout"), Description("Invalidates a session token.")]
     public async Task<string> Logout([Description("Session token")] string? sessionToken)
     {
-        if (!_auth.IsConfigured) return Error("Server has no MongoDB connection configured (PROMPTVCS_MONGO_URI unset).");
-
         await _auth.LogoutAsync(sessionToken);
         return Ok(new { loggedOut = true });
     }
@@ -94,8 +90,6 @@ public class AuthTools
         [Description("Username")] string username,
         [Description("Password")] string password)
     {
-        if (!_auth.IsConfigured) return Error("Server has no MongoDB connection configured (PROMPTVCS_MONGO_URI unset).");
-
         var (success, message, sessionToken, isAdmin) = await _auth.RegisterAsync(username, password);
         return success ? Ok(new { sessionToken, isAdmin }) : Error(message!);
     }
@@ -107,8 +101,6 @@ public class AuthTools
         "of that information was issued.")]
     public async Task<string> WhoAmI([Description("Session token")] string? sessionToken)
     {
-        if (!_auth.IsConfigured) return Error("Server has no MongoDB connection configured (PROMPTVCS_MONGO_URI unset).");
-
         var (valid, username, isAdmin) = await _auth.ValidateSessionAsync(sessionToken);
         if (!valid) return Error("Not logged in. Run \"login\" first.");
 
@@ -118,8 +110,6 @@ public class AuthTools
     [McpServerTool(Name = "listUsers"), Description("Lists all registered users (username and role only). Admin only.")]
     public async Task<string> ListUsers([Description("Session token")] string? sessionToken)
     {
-        if (!_auth.IsConfigured) return Error("Server has no MongoDB connection configured (PROMPTVCS_MONGO_URI unset).");
-
         var (valid, _, isAdmin) = await _auth.ValidateSessionAsync(sessionToken);
         if (!valid) return Error("Not logged in. Run \"login\" first.");
         if (!isAdmin) return Error("Admin privileges required for this command.");
@@ -134,8 +124,6 @@ public class AuthTools
         [Description("Current password")] string currentPassword,
         [Description("New password (minimum 8 characters)")] string newPassword)
     {
-        if (!_auth.IsConfigured) return Error("Server has no MongoDB connection configured (PROMPTVCS_MONGO_URI unset).");
-
         var (success, message) = await _auth.ChangePasswordAsync(sessionToken, currentPassword, newPassword);
         return success ? Ok(new { changed = true }) : Error(message!);
     }
@@ -146,8 +134,6 @@ public class AuthTools
         [Description("Current password")] string currentPassword,
         [Description("New username")] string newUsername)
     {
-        if (!_auth.IsConfigured) return Error("Server has no MongoDB connection configured (PROMPTVCS_MONGO_URI unset).");
-
         var (_, oldUsername, _) = await _auth.ValidateSessionAsync(sessionToken);
         var (success, message, updatedUsername) = await _auth.ChangeUsernameAsync(sessionToken, currentPassword, newUsername);
         if (!success) return Error(message!);
@@ -164,8 +150,6 @@ public class AuthTools
         [Description("Password for the new account (minimum 8 characters)")] string password,
         [Description("Whether the new account is an admin")] bool isAdmin = false)
     {
-        if (!_auth.IsConfigured) return Error("Server has no MongoDB connection configured (PROMPTVCS_MONGO_URI unset).");
-
         var (valid, _, callerIsAdmin) = await _auth.ValidateSessionAsync(sessionToken);
         if (!valid) return Error("Not logged in. Run \"login\" first.");
         if (!callerIsAdmin) return Error("Admin privileges required for this command.");
@@ -184,8 +168,6 @@ public class AuthTools
         [Description("New password (minimum 8 characters), or omit to leave unchanged")] string? newPassword = null,
         [Description("New admin role, or omit to leave unchanged")] bool? isAdmin = null)
     {
-        if (!_auth.IsConfigured) return Error("Server has no MongoDB connection configured (PROMPTVCS_MONGO_URI unset).");
-
         var (valid, _, callerIsAdmin) = await _auth.ValidateSessionAsync(sessionToken);
         if (!valid) return Error("Not logged in. Run \"login\" first.");
         if (!callerIsAdmin) return Error("Admin privileges required for this command.");
@@ -205,8 +187,6 @@ public class AuthTools
         [Description("Session token")] string? sessionToken,
         [Description("Username of the account to delete")] string targetUsername)
     {
-        if (!_auth.IsConfigured) return Error("Server has no MongoDB connection configured (PROMPTVCS_MONGO_URI unset).");
-
         var (valid, callerUsername, callerIsAdmin) = await _auth.ValidateSessionAsync(sessionToken);
         if (!valid) return Error("Not logged in. Run \"login\" first.");
         if (!callerIsAdmin) return Error("Admin privileges required for this command.");

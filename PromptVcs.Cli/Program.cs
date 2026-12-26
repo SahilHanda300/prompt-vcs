@@ -11,6 +11,7 @@ Console.OutputEncoding = Encoding.UTF8;
 Console.Out.NewLine = "\r\n";
 
 var client = new ServerClient();
+var webAppUrl = $"http://localhost:{Environment.GetEnvironmentVariable("PROMPTVCS_WEB_PORT") ?? "3000"}";
 
 var commandUsage = new Dictionary<string, string>
 {
@@ -106,6 +107,7 @@ void PrintWelcome()
     Console.Write(", or ");
     WriteColor("exit", ConsoleColor.Yellow);
     Console.WriteLine(".");
+    PrintWebAppLink();
     Console.WriteLine();
 }
 
@@ -822,7 +824,7 @@ static string[] Tokenize(string line)
     return tokens.ToArray();
 }
 
-static void PrintUsage()
+void PrintUsage()
 {
     // Individual WriteLine/WriteLineColor calls, not one big raw-string
     // literal — a raw string's embedded newlines are baked into the string
@@ -863,6 +865,14 @@ static void PrintUsage()
     Console.WriteLine();
     WriteLineColor("Tips: write versions as 3 or v3. Omit the text (e.g. `new todo`)", ConsoleColor.Gray);
     WriteLineColor("and you'll be prompted for it. `rollback <name>` lets you pick.", ConsoleColor.Gray);
+    Console.WriteLine();
+    PrintWebAppLink();
+}
+
+void PrintWebAppLink()
+{
+    Console.Write("Web app: ");
+    WriteLineColor(webAppUrl, ConsoleColor.Cyan);
 }
 
 static void PrintSection(string title)

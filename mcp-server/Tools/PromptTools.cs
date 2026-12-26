@@ -30,9 +30,11 @@ public class PromptTools
     private readonly IAuthService _auth;
     private readonly IArtifactWriter _writer;
     private readonly string _siteDir;
+    private readonly BuildProgressTracker _progress;
 
-    public PromptTools(IServerStore store, IPromptService promptService, IAuthService auth, IArtifactWriter writer, IWebHostEnvironment env)
+    public PromptTools(IServerStore store, IPromptService promptService, IAuthService auth, IArtifactWriter writer, IWebHostEnvironment env, BuildProgressTracker progress)
     {
+        _progress = progress;
         _store = store;
         _promptService = promptService;
         _auth = auth;
@@ -76,7 +78,7 @@ public class PromptTools
         if (authError != null) return authError;
         var attachmentError = ValidateAttachments(attachments);
         if (attachmentError != null) return attachmentError;
-        return await RunPipelineAsync(store => _promptService.CreateAsync(store, name, content, username!, attachments));
+        return await RunPipelineAsync(username!, name, store => _promptService.CreateAsync(store, name, content, username!, attachments));
     }
 
     [McpServerTool(Name = "edit"), Description(
@@ -92,7 +94,7 @@ public class PromptTools
         if (authError != null) return authError;
         var attachmentError = ValidateAttachments(attachments);
         if (attachmentError != null) return attachmentError;
-        return await RunPipelineAsync(store => _promptService.EditAsync(store, name, content, username!, isAdmin, attachments));
+        return await RunPipelineAsync(username!, name, store => _promptService.EditAsync(store, name, content, username!, isAdmin, attachments));
     }
 
     [McpServerTool(Name = "rollback"), Description(
@@ -106,7 +108,7 @@ public class PromptTools
     {
         var (authError, username, isAdmin) = await RequireAuthAsync(sessionToken, requireAdmin: false);
         if (authError != null) return authError;
-        return await RunPipelineAsync(store => _promptService.RollbackAsync(store, name, username!, isAdmin, version));
+        return await RunPipelineAsync(username!, name, store => _promptService.RollbackAsync(store, name, username!, isAdmin, version));
     }
 
     [McpServerTool(Name = "renamePrompt"), Description(
@@ -184,7 +186,7 @@ public class PromptTools
                 return Task.FromResult<object?>(null);
             });
             // Best-effort — a missing directory (e.g. never had a successful
-            // build, or Render's ephemeral disk already lost it) isn't an
+            // build, or the site folder was cleared) isn't an
             // error worth failing the whole delete over.
             var promptDir = Path.Combine(_siteDir, Slugify(name));
             if (Directory.Exists(promptDir))
@@ -205,7 +207,7 @@ public class PromptTools
 
     /// Returns an error envelope if any attachment is oversized, not an
     /// image, or there are too many; null when the caller may proceed.
-    /// Images only, and base64-in-Mongo with a tight per-file cap, per the
+    /// Images only, and base64-in-the-database with a tight per-file cap, per the
     /// same reasoning the rest of this project's store already follows: no
     /// new storage system, just a size limit so the store document doesn't
     /// bloat.
@@ -351,11 +353,32 @@ public class PromptTools
         buildVersion = info.Build?.BuildVersion,
     };
 
-    private async Task<string> RunPipelineAsync(Func<Store, Task<PipelineResult>> action)
+    [McpServerTool(Name = "progress"), Description(
+        "How far the caller's running create/edit/rollback of a prompt has got; " +
+        "state is null when nothing is building.")]
+    public async Task<string> Progress(
+        [Description("Prompt name")] string name,
+        [Description("Session token")] string? sessionToken = null)
     {
+        var (authError, username, _) = await RequireAuthAsync(sessionToken, requireAdmin: false);
+        if (authError != null) return authError;
+        return Ok(new { state = _progress.Find(username!, Slugify(name)) });
+    }
+
+    private async Task<string> RunPipelineAsync(string username, string name, Func<Store, Task<PipelineResult>> action)
+    {
+        using var run = _progress.Start(username, Slugify(name));
+        run.Report(2, 5, "Waiting to start (another site may be building)");
+        BuildProgress.Listen(run.Report);
         try
         {
-            return await _store.MutateAsync(async store => Ok(await action(store)));
+            return await _store.MutateAsync(async store =>
+            {
+                BuildProgress.Report(5, 10, "Checking your prompt");
+                var result = await action(store);
+                BuildProgress.Report(98, 99, "Saving");
+                return Ok(result);
+            });
         }
         catch (InvalidOperationException ex)
         {

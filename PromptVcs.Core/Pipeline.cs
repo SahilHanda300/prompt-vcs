@@ -61,6 +61,7 @@ public class Pipeline : IPipelineService
         }
         else
         {
+            BuildProgress.Report(10, 38, "Checking your changes");
             checkpoint = await _qa.RunAsync(version, content);
         }
 

@@ -28,6 +28,13 @@ public class GenerationPromptBuilder : IGenerationPromptBuilder
         new("footer", "A footer with contact info, hours, or location as relevant, and a final call-to-action.", "light"),
     };
 
+    // Keyless stock-photo URLs return unrelated pictures, so pages draw their own.
+    private const string ImageRule =
+        "Never link to photos or stock-image services (no picsum.photos or similar). For imagery, draw inline SVG illustrations that clearly depict the actual subject (for a coffee shop: cups, beans, pastries), coloured from the page's palette, and replace any existing picsum.photos image the same way.";
+
+    private const string InteractionRule =
+        "The page must be interactive, not a static brochure: working JavaScript that suits the subject (for a coffee shop: a filterable menu, an add-to-order panel with a running total, a validated visit or contact form with a confirmation message), plus hover and scroll effects. Every button and link must visibly do something. There is no backend, so keep state in the page and never claim something was really sent or bought.";
+
     private static readonly string[] DesignBriefs =
     {
         "Warm earthy palette (deep browns, cream, terracotta accent), serif display headings, clean sans-serif body text, generous spacing, cozy artisanal tone.",
@@ -61,7 +68,7 @@ public class GenerationPromptBuilder : IGenerationPromptBuilder
         .Concat(new[]
         {
             "",
-            "Requirements: a single HTML file with any needed CSS/JS inlined, no external dependencies (no CDNs, no external scripts) — three exceptions: a known font provider (e.g. Google Fonts via <link>/@import) may be used for better typography; real photos may be used via https://picsum.photos/seed/<descriptive-seed>/<width>/<height> (always returns a real photo — never guess a URL from any other image host or a specific photo id, since that's almost certainly a broken link); and a provided attachment's placeholder token is resolved to an embedded image, not an external resource. If any navigation link points elsewhere on the same page (e.g. a \"See Menu\" link), make sure a matching id actually exists on the page — a link to a section that doesn't exist is a broken page. Include a viewport meta tag and a descriptive <title> tag.",
+            "Requirements: a single HTML file with any needed CSS/JS inlined, no external dependencies (no CDNs, no external scripts) — two exceptions: a known font provider (e.g. Google Fonts via <link>/@import) may be used for better typography; and a provided attachment's placeholder token is resolved to an embedded image, not an external resource. " + ImageRule + " " + InteractionRule + " If any navigation link points elsewhere on the same page (e.g. a \"See Menu\" link), make sure a matching id actually exists on the page — a link to a section that doesn't exist is a broken page. Include a viewport meta tag and a descriptive <title> tag.",
             "Respond with ONLY the HTML document — no explanation, no markdown code fences.",
             "",
             $"Prompt name: {promptName}",
@@ -87,9 +94,10 @@ public class GenerationPromptBuilder : IGenerationPromptBuilder
             "2. feasible — can something reasonable be built from it as a single self-contained HTML page? Mark true unless the prompt is empty/gibberish, or explicitly requires something a single page structurally cannot provide (e.g. a real multi-user backend, a database, server-side payments).",
             "3. type — ONLY if safe and feasible: \"content\" for a content/marketing-style site (landing page, portfolio, informational site, storefront listing, etc.), or \"app\" for a tool with real interactive state/logic (a calculator, a todo list, a game, a converter, etc. — anything where UI and JS logic are too tightly coupled to generate in independent pieces). If not safe/feasible, type can be anything.",
             "4. name — ONLY if safe and feasible and type is \"content\": a short, specific brand/subject name (2-4 words) for this page. If the prompt already names one, use that exactly; if not, invent ONE plausible name. This exact name will be handed to several independent calls that generate the page's sections, so they stay consistent with each other instead of each inventing a different name — do not skip this or leave it generic.",
+            "5. design — ONLY if type is \"content\": one sentence giving a colour palette, typography and mood that suit this specific subject (a coffee shop: espresso browns and cream). Follow any style the prompt asks for.",
             "",
             "Respond with ONLY a single-line JSON object, nothing else:",
-            "{\"safe\": boolean, \"safetyReason\": short string, \"feasible\": boolean, \"feasibilitySummary\": short string, \"type\": \"content\"|\"app\", \"name\": short string}",
+            "{\"safe\": boolean, \"safetyReason\": short string, \"feasible\": boolean, \"feasibilitySummary\": short string, \"type\": \"content\"|\"app\", \"name\": short string, \"design\": short string}",
             "Keep safetyReason and feasibilitySummary each to one short sentence.",
             "",
             $"Prompt name: {promptName}",
@@ -121,7 +129,8 @@ public class GenerationPromptBuilder : IGenerationPromptBuilder
             "- Make confident, specific creative decisions for everything else (copy, details, offerings) that fits the overall prompt and the shared name above. Never use placeholder text like 'Lorem ipsum', '[Your text here]', or similar.",
             "- Genuinely polished: readable typography, sensible spacing, fits the shared design brief exactly.",
             "- Fully responsive at phone width and up.",
-            "- No external dependencies, with three exceptions: a known font provider (e.g. a Google Fonts <link>/@import) may be used for better typography than a system font stack alone; real photos may be used via https://picsum.photos/seed/<descriptive-seed>/<width>/<height> (e.g. https://picsum.photos/seed/coffee-shop-hero/1200/600) — pick a descriptive seed text, this always returns a real photo, never guess a URL from any other image host or a specific photo id, since that would almost certainly be a broken link; and a provided attachment's placeholder token (if any, and if this section is where it belongs — e.g. a logo in a header) is resolved to an embedded image, not an external resource. No other external CDN links, scripts, or image URLs.",
+            "- No external dependencies, with two exceptions: a known font provider (e.g. a Google Fonts <link>/@import) may be used for better typography than a system font stack alone; and a provided attachment's placeholder token (if any, and if this section is where it belongs — e.g. a logo in a header) is resolved to an embedded image, not an external resource. No other external CDN links, scripts, or image URLs. " + ImageRule,
+            "- " + InteractionRule + " Add only the interactions that belong to this section.",
             "- Keep this one section lean and efficient — roughly 60-120 words of visible copy and compact, non-repetitive CSS (reuse one class per logical element, don't over-decorate with extra wrapper divs or redundant rules). This is ONE part of a multi-section page, not the whole page: being concise here is correct, not a quality compromise — the page's overall polish comes from several well-made concise sections together, not from any single section being exhaustive.",
             "- If this section includes a call-to-action that should link elsewhere ON THIS PAGE (e.g. \"See Laptops\", \"View Menu\", \"Contact us\"), it may ONLY use one of these exact anchor targets, whichever content it's pointing at — these are guaranteed to exist, nothing else will: #hero, #highlights, #details, #footer. Never invent any other anchor id (e.g. #laptops, #pricing) — nothing else on the page is guaranteed to have that id, and a link to a non-existent section is a broken page, not a working one.",
             "",
@@ -154,6 +163,8 @@ public class GenerationPromptBuilder : IGenerationPromptBuilder
             "Apply a targeted update reflecting the diff — do not regenerate from scratch unless the diff requires it.",
             "Keep (or improve) the same quality bar as the original: no placeholder-looking text, a polished cohesive design, and real working functionality for anything interactive — never let an update make the result feel sparser or less finished than before.",
             "If the diff references an attached image (e.g. a logo) and you were given its placeholder token above, actually add an <img> using that exact placeholder token as its src in the appropriate place — don't just mention it in passing.",
+            ImageRule,
+            InteractionRule,
             "Respond with ONLY the complete updated HTML document — no explanation, no markdown code fences.",
             "",
             $"Prompt name: {promptName}",

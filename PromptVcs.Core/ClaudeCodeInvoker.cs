@@ -176,7 +176,7 @@ public class ClaudeCodeInvoker : IClaudeCodeInvoker
                 false,
                 "",
                 usageLimitHit,
-                usageLimitHit ? "Claude Pro usage limit reached" : $"claude exited with code {process.ExitCode}: {stderr.Trim()}");
+                usageLimitHit ? "Claude Pro usage limit reached" : $"claude exited with code {process.ExitCode}: {FailureReason(stdout, stderr)}");
         }
 
         try
@@ -189,6 +189,25 @@ public class ClaudeCodeInvoker : IClaudeCodeInvoker
         {
             return new ClaudeCodeResult(true, stdout.Trim(), false, null);
         }
+    }
+
+    // With --output-format json, claude reports errors such as an expired login
+    // in the "result" field on stdout and can leave stderr empty.
+    private static string FailureReason(string stdout, string stderr)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(stdout);
+            if (doc.RootElement.TryGetProperty("result", out var result) && result.GetString() is { Length: > 0 } reason)
+            {
+                return reason;
+            }
+        }
+        catch (JsonException)
+        {
+            // Not JSON: fall back to the raw streams.
+        }
+        return string.IsNullOrWhiteSpace(stderr) ? stdout.Trim() : stderr.Trim();
     }
 
     private static ClaudeCodeResult MockInvoke(string prompt)

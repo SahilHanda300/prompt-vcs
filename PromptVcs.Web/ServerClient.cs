@@ -40,11 +40,12 @@ public class ServerClient
 
     public static string McpUrl() => Environment.GetEnvironmentVariable("PROMPTVCS_MCP_URL") ?? "http://localhost:5279/mcp";
 
+    /// <summary>The browser terminal, served by the same server as /mcp.</summary>
+    public static string CliUrl() => new Uri(new Uri(McpUrl()), "/terminal").ToString();
+
     /// Base URL for resolving the server's relative artifact links
     /// (e.g. "/site/<promptId>/") into absolute ones — needed because this
-    /// app is deployed as its own Render service, on its own domain, not
-    /// sharing a host with the MCP server the way the browser terminal's
-    /// spawned CLI does over localhost.
+    /// app listens on its own port, not the MCP server's.
     public static string SiteBaseUrl()
     {
         var url = McpUrl();
@@ -148,6 +149,9 @@ public class ServerClient
             ["contentType"] = a.ContentType,
             ["base64Data"] = a.Base64Data,
         }).ToList();
+
+    public Task<ProgressResultDto> ProgressAsync(string name, string sessionToken) =>
+        CallAsync<ProgressResultDto>("progress", new Dictionary<string, object?> { ["name"] = name, ["sessionToken"] = sessionToken });
 
     public Task<List<PromptListItemDto>> ListAsync(string sessionToken) =>
         CallAsync<List<PromptListItemDto>>("list", new Dictionary<string, object?> { ["sessionToken"] = sessionToken });

@@ -24,8 +24,6 @@ public class AuthService : IAuthService
         _passwordPolicy = passwordPolicy;
     }
 
-    public bool IsConfigured => _users.IsConfigured;
-
     /// Admin-only (caller enforces — see AuthTools.ListUsers). Just
     /// username + role, never the password hash.
     public async Task<List<(string Username, bool IsAdmin)>> ListUsersAsync()
@@ -48,7 +46,7 @@ public class AuthService : IAuthService
             return (false, $"Username \"{username}\" is already taken.", null, false);
         }
 
-        var user = new UserDocument
+        var user = new UserAccount
         {
             Username = username,
             PasswordHash = _hasher.Hash(password),
@@ -134,7 +132,7 @@ public class AuthService : IAuthService
         var existing = await _users.FindByUsernameAsync(username);
         if (existing != null) return (false, $"Username \"{username}\" is already taken.");
 
-        await _users.InsertAsync(new UserDocument { Username = username, PasswordHash = _hasher.Hash(password), IsAdmin = isAdmin });
+        await _users.InsertAsync(new UserAccount { Username = username, PasswordHash = _hasher.Hash(password), IsAdmin = isAdmin });
         return (true, null);
     }
 
@@ -243,7 +241,7 @@ public class AuthService : IAuthService
     {
         var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
             .Replace('+', '-').Replace('/', '_').TrimEnd('=');
-        var session = new SessionDocument
+        var session = new UserSession
         {
             Token = token,
             Username = username,

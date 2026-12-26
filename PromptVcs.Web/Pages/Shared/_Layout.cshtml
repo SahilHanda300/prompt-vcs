@@ -78,6 +78,13 @@
         <span>PromptVCS</span>
     </a>
     <nav class="flex items-center gap-1 sm:gap-2 text-sm">
+        <a href="@PromptVcs.Web.ServerClient.CliUrl()" target="_blank" rel="noopener" title="Open the Web CLI in a new tab"
+           class="inline-flex items-center gap-2 mr-1 sm:mr-2 px-3 py-1.5 rounded-md border border-brown-300 dark:border-brown-600 font-medium text-brown-700 dark:text-brown-200 hover:border-brown-500 dark:hover:border-brown-400 hover:bg-brown-100 dark:hover:bg-brown-800 transition">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4">
+                <path d="M5 7l5 5-5 5M12 17h7" />
+            </svg>
+            <span>Web CLI</span>
+        </a>
         @if (User.Identity?.IsAuthenticated == true)
         {
             <span title="Signed in as @User.Identity!.Name" aria-label="Signed in as @User.Identity!.Name"
@@ -166,6 +173,11 @@
 </footer>
 
 <div id="toast-container" aria-live="polite" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 w-[calc(100%-2rem)] max-w-sm"></div>
+
+@if (User.Identity?.IsAuthenticated == true)
+{
+    <partial name="_BuildProgress" />
+}
 
 <script>
     document.getElementById('themeToggle').addEventListener('click', function () {

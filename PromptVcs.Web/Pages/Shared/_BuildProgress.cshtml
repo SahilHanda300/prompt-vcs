@@ -1,0 +1,96 @@
+@* Live progress while a form marked data-progress-* waits for its build to
+   finish. The submit itself is untouched: this page stays up until the server
+   answers, and meanwhile polls /progress. *@
+<dialog id="build-progress" aria-labelledby="build-progress-title"
+        class="m-auto w-[calc(100%-3rem)] max-w-md p-6 rounded-xl border border-brown-200 dark:border-brown-700 bg-white dark:bg-brown-800 text-brown-800 dark:text-brown-100 shadow-xl backdrop:bg-black/50">
+    <h3 id="build-progress-title" class="text-lg font-semibold mb-1">Building your site</h3>
+    <p id="build-progress-message" role="status" class="text-sm text-brown-500 dark:text-brown-400 mb-4"></p>
+    <div id="build-progress-bar" role="progressbar" aria-labelledby="build-progress-title" aria-valuemin="0" aria-valuemax="100"
+         class="h-3 rounded-full bg-brown-200 dark:bg-brown-700 overflow-hidden">
+        <div id="build-progress-fill" class="h-full rounded-full bg-emerald-500 transition-all duration-300" style="width: 0%"></div>
+    </div>
+    <div class="flex justify-between mt-2 text-xs text-brown-500 dark:text-brown-400">
+        <span id="build-progress-percent">0%</span>
+        <span id="build-progress-elapsed">0:00</span>
+    </div>
+    <p class="mt-4 text-xs text-brown-500 dark:text-brown-400">This can take a few minutes. Keep this page open.</p>
+</dialog>
+
+<script>
+    (function () {
+        var dialog = document.getElementById('build-progress');
+        var message = document.getElementById('build-progress-message');
+        var bar = document.getElementById('build-progress-bar');
+        var fill = document.getElementById('build-progress-fill');
+        var percent = document.getElementById('build-progress-percent');
+        var elapsed = document.getElementById('build-progress-elapsed');
+        var run = null;
+
+        function draw() {
+            var value = Math.floor(run.shown);
+            fill.style.width = value + '%';
+            percent.textContent = value + '%';
+            bar.setAttribute('aria-valuenow', value);
+            var seconds = Math.floor((Date.now() - run.startedAt) / 1000);
+            elapsed.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+        }
+
+        function say(text) {
+            if (message.textContent !== text) message.textContent = text;
+        }
+
+        function poll(current) {
+            fetch('/progress?name=' + encodeURIComponent(current.name), { headers: { Accept: 'application/json' } })
+                .then(function (response) { return response.ok ? response.json() : null; })
+                .then(function (body) {
+                    if (run !== current || !body) return;
+                    if (body.state) {
+                        current.seen = true;
+                        current.shown = Math.max(current.shown, body.state.percent);
+                        current.ceiling = body.state.ceiling;
+                        say(body.state.message);
+                    } else if (current.seen) {
+                        current.shown = 99;
+                        current.ceiling = 99;
+                        say('Loading your result');
+                    }
+                })
+                .catch(function () { /* try again on the next poll */ })
+                .then(function () {
+                    if (run === current) current.pollTimer = setTimeout(function () { poll(current); }, 1000);
+                });
+        }
+
+        function stop() {
+            if (!run) return;
+            clearInterval(run.drawTimer);
+            clearTimeout(run.pollTimer);
+            run = null;
+            dialog.close();
+        }
+
+        function start(name) {
+            stop();
+            run = { name: name, startedAt: Date.now(), shown: 0, ceiling: 2, seen: false };
+            say('Sending your prompt');
+            draw();
+            dialog.showModal();
+            // Between real updates the bar eases towards the next step, never past it.
+            run.drawTimer = setInterval(function () {
+                run.shown += Math.max(run.ceiling - run.shown, 0) * 0.006;
+                draw();
+            }, 200);
+            poll(run);
+        }
+
+        document.addEventListener('submit', function (e) {
+            var form = e.target;
+            var field = form.dataset.progressField;
+            var name = field ? form.elements[field].value.trim() : form.dataset.progressName;
+            if (name && !e.defaultPrevented) start(name);
+        });
+        dialog.addEventListener('cancel', function (e) { e.preventDefault(); });
+        // Coming back with the Back button can restore the page with the dialog still open.
+        window.addEventListener('pageshow', function (e) { if (e.persisted) stop(); });
+    })();
+</script>

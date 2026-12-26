@@ -45,6 +45,7 @@ public class PublishRules : IPublishService
             ? _promptBuilder.BuildFirstRunPrompt(record.Name, content)
             : _promptBuilder.BuildUpdatePrompt(record.Name, previousContent, content, previousArtifact);
 
+        BuildProgress.Report(40, 90, "Writing your updated site");
         var claudeResult = await _invoker.InvokeAsync(generationPrompt, attachments);
         if (!claudeResult.Ok)
         {
@@ -88,6 +89,7 @@ public class PublishRules : IPublishService
         // external-resource guard, and tone alternation; this swap is an
         // additional quality margin on top of those fixes, not a fix for
         // them by itself.
+        BuildProgress.Report(10, 34, "Reviewing your prompt and planning the site");
         var screenResult = await _invoker.InvokeAsync(_promptBuilder.BuildFirstRunScreenPrompt(record.Name, content), model: "opus");
         if (!screenResult.Ok)
         {
@@ -125,6 +127,7 @@ public class PublishRules : IPublishService
         // split into parallel sections.
         if (screen.Type != "content")
         {
+            BuildProgress.Report(35, 90, "Building your interactive app");
             var fallbackResult = await _invoker.InvokeAsync(_promptBuilder.BuildFirstRunPrompt(record.Name, content), attachments);
             if (!fallbackResult.Ok)
             {
@@ -134,11 +137,25 @@ public class PublishRules : IPublishService
             return (safetyResult, feasibilityResult, fallbackOutcome);
         }
 
-        var designBrief = _promptBuilder.PickDesignBrief(content);
+        var designBrief = string.IsNullOrWhiteSpace(screen.Design) ? _promptBuilder.PickDesignBrief(content) : screen.Design;
         var contentSections = _promptBuilder.ContentSections;
         // opus here too, same trade as the screening call above.
+        var sectionsReady = 0;
+        void ReportSections(int ready)
+        {
+            var step = 55 / contentSections.Count;
+            BuildProgress.Report(35 + step * ready, Math.Min(35 + step * (ready + 1), 90),
+                $"Building your site: {ready} of {contentSections.Count} sections ready");
+        }
+
+        ReportSections(0);
         var sectionTasks = contentSections
-            .Select(s => _invoker.InvokeAsync(_promptBuilder.BuildSectionPrompt(screen.Name!, content, designBrief, s), attachments, model: "opus"))
+            .Select(async s =>
+            {
+                var result = await _invoker.InvokeAsync(_promptBuilder.BuildSectionPrompt(screen.Name!, content, designBrief, s), attachments, model: "opus");
+                ReportSections(Interlocked.Increment(ref sectionsReady));
+                return result;
+            })
             .ToList();
         var sectionResults = await Task.WhenAll(sectionTasks);
 
@@ -190,10 +207,11 @@ public class PublishRules : IPublishService
 
     private static readonly JsonSerializerOptions PlanJsonOptions = new() { PropertyNameCaseInsensitive = true };
 
-    private record ScreenResult(bool Safe, string? SafetyReason, bool Feasible, string? FeasibilitySummary, string Type, string? Name);
+    private record ScreenResult(bool Safe, string? SafetyReason, bool Feasible, string? FeasibilitySummary, string Type, string? Name, string? Design = null);
 
     private async Task<PublishOutcome> FinalizeArtifactAsync(PromptRecord record, int buildVersion, string rawHtml)
     {
+        BuildProgress.Report(92, 97, "Finishing your site");
         var sanitized = _sanitizer.Sanitize(rawHtml);
         if (!sanitized.Ok)
         {

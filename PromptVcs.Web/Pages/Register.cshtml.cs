@@ -40,7 +40,7 @@ public class RegisterModel : PageModel
             var result = await _client.RegisterAsync(Username.Trim(), Password);
             await SignInAsync(Username.Trim(), result.SessionToken!, result.IsAdmin);
             // The very first user ever registered becomes admin automatically
-            // (see MongoAuthService) — they land on the admin dashboard from
+            // (see AuthService) — they land on the admin dashboard from
             // the start, not the regular prompt dashboard.
             return LocalRedirect(result.IsAdmin ? "/Admin" : "/Dashboard");
         }
